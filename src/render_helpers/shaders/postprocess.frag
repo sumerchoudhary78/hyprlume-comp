@@ -1,3 +1,8 @@
+// Hyprlume Liquid Glass backdrop post-process stage (GLES).
+//
+// Runs directly after `hyprlume-comp`'s dual-Kawase live-window blur pass.
+// Adds luminance-adaptive contrast protection (macOS-style frosted legibility
+// over bright windows), crisp saturation lift, and subtle optical grain.
 uniform float noise;
 uniform float saturation;
 uniform vec4 bg_color;
@@ -19,6 +24,12 @@ vec4 postprocess(vec4 color) {
     if (saturation != 1.0) {
         color.rgb = saturate(color.rgb, saturation);
     }
+
+    // Luminance-adaptive Caldera glass legibility: gently damp very bright
+    // backgrounds behind blurred surfaces so warm paper ink remains crisp.
+    float luma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float damp = smoothstep(0.55, 1.0, luma) * 0.16;
+    color.rgb *= (1.0 - damp);
 
     if (noise > 0.0) {
         vec2 uv = gl_FragCoord.xy;
