@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 
 // Wallpaper first, then the shell (top bar, OSD, overlays).
-spawn-at-startup "swaybg" "-m" "fill" "-i" "/usr/share/hyprlume/backgrounds/caldera.jpg"
+// The wallpaper (swaybg) is started by hyprlume-shell, which also derives the
+// color scheme from it: set it with `>wall` in the launcher or in config.toml.
 spawn-at-startup "hyprlume-shell"
 
 prefer-no-csd
@@ -75,8 +76,16 @@ layout {
 
     focus-ring {
         width 2
-        active-color "#f3a56e"
-        inactive-color "#253b3c"
+        active-color "#ffffff59"
+        inactive-color "#00000000"
+    }
+
+    // Room for the shell's screen frame (left/right/bottom edges); the bar
+    // reserves the top through its layer-shell exclusive zone.
+    struts {
+        left 8
+        right 8
+        bottom 8
     }
 
     border {
@@ -122,16 +131,17 @@ window-rule {
     clip-to-geometry true
 }
 
-// Live-window dual-Kawase Liquid Glass behind all `hyprlume-shell` GPUI surfaces
-// (left rail, dashboard drawers, bar, sheets, OSD, popups, auth prompts).
-layer-rule {
-    match namespace="^hyprlume-(rail|drawer-top|drawer-bottom|bar|sheet|osd|popup|auth)$"
-    geometry-corner-radius 20
-    background-effect {
-        blur true
-        xray false
-        noise 0.008
-        saturation 1.25
+// Screen frame: every `hyprlume-shell` surface is opaque and draws its own
+// shape (drawers grow out of the frame with curved shoulders), so no blur,
+// corner clipping or compositor shadow is applied to them.
+overview {
+    zoom 0.5
+    backdrop-color "#0c0b0b"
+    workspace-shadow {
+        softness 40
+        spread 6
+        offset x=0 y=14
+        color "#00000080"
     }
 }
 
@@ -149,11 +159,12 @@ binds {
     // Shell surfaces.
     Mod+Space { spawn "hyprlume-shell" "--toggle" "launcher"; }
     Mod+D     { spawn "hyprlume-shell" "--toggle" "launcher"; }
-    Mod+Tab   { spawn "hyprlume-shell" "--toggle" "atlas"; }
-    Mod+W     { spawn "hyprlume-shell" "--toggle" "atlas"; }
+    // Mod+Tab / Alt+Tab: niri's built-in recent-windows switcher (default binds).
+    Mod+W     { toggle-overview; }
     Mod+S     { spawn "hyprlume-shell" "--toggle" "dashboard"; }
     Mod+A     { spawn "hyprlume-shell" "--toggle" "dashboard"; }
     Mod+N     { spawn "hyprlume-shell" "--toggle" "notifications"; }
+    Mod+Shift+M { spawn "hyprlume-shell" "--toggle" "media"; }
 
     // Windows.
     Mod+Q repeat=false { close-window; }
