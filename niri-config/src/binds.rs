@@ -105,6 +105,10 @@ pub enum Trigger {
     TouchpadScrollUp,
     TouchpadScrollLeft,
     TouchpadScrollRight,
+    /// Four-finger pinch inwards (fingers moving together), like macOS Launchpad.
+    TouchpadPinchIn,
+    /// Four-finger pinch outwards (fingers spreading apart), like macOS Show Desktop.
+    TouchpadPinchOut,
     TabletStylusButton1,
     TabletStylusButton2,
     TabletStylusButton3,
@@ -1391,6 +1395,10 @@ impl FromStr for Key {
             Trigger::TouchpadScrollLeft
         } else if key.eq_ignore_ascii_case("TouchpadScrollRight") {
             Trigger::TouchpadScrollRight
+        } else if key.eq_ignore_ascii_case("TouchpadPinchIn") {
+            Trigger::TouchpadPinchIn
+        } else if key.eq_ignore_ascii_case("TouchpadPinchOut") {
+            Trigger::TouchpadPinchOut
         } else if key.eq_ignore_ascii_case("TabletStylusButton1") {
             Trigger::TabletStylusButton1
         } else if key.eq_ignore_ascii_case("TabletStylusButton2") {

@@ -4637,6 +4637,130 @@ fn expel_pending_left_from_fullscreen_tabbed_column() {
     check_ops(ops);
 }
 
+fn horizontal_options() -> Options {
+    Options {
+        layout: niri_config::Layout {
+            horizontal_workspaces: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn two_workspaces_with_windows() -> Vec<Op> {
+    vec![
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::FocusWorkspaceDown,
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::FocusWorkspaceUp,
+        Op::CompleteAnimations,
+    ]
+}
+
+fn first_monitor(layout: &Layout<TestWindow>) -> &Monitor<TestWindow> {
+    let MonitorSet::Normal { monitors, .. } = &layout.monitor_set else {
+        unreachable!()
+    };
+    &monitors[0]
+}
+
+#[test]
+fn horizontal_workspaces_are_side_by_side() {
+    let mut ops = two_workspaces_with_windows();
+    ops.extend([
+        Op::FocusWorkspaceDown,
+        Op::AdvanceAnimations { msec_delta: 50 },
+    ]);
+    let layout = check_ops_with_options(horizontal_options(), ops);
+    let mon = first_monitor(&layout);
+    assert!(mon.workspaces_horizontal());
+
+    let geos: Vec<_> = mon.workspaces_render_geo().take(2).collect();
+    assert_eq!(geos[0].loc.y, 0., "workspaces must not move vertically");
+    assert_eq!(geos[1].loc.y, 0., "workspaces must not move vertically");
+    assert!(
+        geos[0].loc.x < 0. && geos[1].loc.x > 0.,
+        "mid-switch the old workspace slides out left and the new one in from the right: \
+         {geos:?}"
+    );
+}
+
+#[test]
+fn horizontal_workspaces_settle_at_origin() {
+    let mut ops = two_workspaces_with_windows();
+    ops.extend([Op::FocusWorkspaceDown, Op::CompleteAnimations]);
+    let layout = check_ops_with_options(horizontal_options(), ops);
+    let mon = first_monitor(&layout);
+
+    let mut iter = mon.workspaces_with_render_geo();
+    let (_ws, geo) = iter.next().unwrap();
+    assert!(
+        iter.next().is_none(),
+        "only the active workspace is visible"
+    );
+    assert_eq!((geo.loc.x, geo.loc.y), (0., 0.));
+    // The whole output height hits the active workspace.
+    assert!(mon
+        .workspace_under(Point::from((10., geo.size.h - 1.)))
+        .is_some());
+}
+
+#[test]
+fn horizontal_workspaces_overview_stacks_vertically() {
+    let mut ops = two_workspaces_with_windows();
+    ops.extend([Op::ToggleOverview, Op::CompleteAnimations]);
+    let layout = check_ops_with_options(horizontal_options(), ops);
+    let mon = first_monitor(&layout);
+    assert!(!mon.workspaces_horizontal());
+
+    let geos: Vec<_> = mon.workspaces_render_geo().take(2).collect();
+    assert_eq!(
+        geos[0].loc.x, geos[1].loc.x,
+        "overview keeps a vertical stack"
+    );
+    assert!(geos[1].loc.y > geos[0].loc.y);
+}
+
+#[test]
+fn horizontal_workspaces_touchpad_swipe_switches() {
+    let mut ops = two_workspaces_with_windows();
+    ops.extend([
+        Op::WorkspaceSwitchGestureBegin {
+            output_idx: 1,
+            is_touchpad: true,
+        },
+        Op::WorkspaceSwitchGestureUpdate {
+            delta: 400.,
+            timestamp: Duration::from_millis(16),
+            is_touchpad: true,
+        },
+        Op::WorkspaceSwitchGestureEnd {
+            is_touchpad: Some(true),
+        },
+        Op::CompleteAnimations,
+    ]);
+    let layout = check_ops_with_options(horizontal_options(), ops);
+    assert_eq!(first_monitor(&layout).active_workspace_idx(), 1);
+}
+
+#[test]
+fn horizontal_workspaces_move_column_between_workspaces() {
+    let mut ops = two_workspaces_with_windows();
+    ops.extend([
+        Op::MoveColumnToWorkspaceDown(true),
+        Op::AdvanceAnimations { msec_delta: 50 },
+        Op::MoveWindowToWorkspaceUp(true),
+        Op::AdvanceAnimations { msec_delta: 50 },
+        Op::CompleteAnimations,
+    ]);
+    check_ops_with_options(horizontal_options(), ops);
+}
+
 #[test]
 fn workspace_render_geo_at_fractional_scale() {
     let ops = [
@@ -4888,6 +5012,7 @@ prop_compose! {
         center_focused_column in prop::option::of(arbitrary_center_focused_column()),
         always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
+        horizontal_workspaces in prop::option::of(any::<bool>().prop_map(Flag)),
     ) -> niri_config::LayoutPart {
         niri_config::LayoutPart {
             gaps,
@@ -4895,6 +5020,7 @@ prop_compose! {
             center_focused_column,
             always_center_single_column,
             empty_workspace_above_first,
+            horizontal_workspaces,
             focus_ring,
             border,
             shadow,

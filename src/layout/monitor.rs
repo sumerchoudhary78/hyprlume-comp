@@ -908,6 +908,10 @@ impl<W: LayoutElement> Monitor<W> {
         // Recompute the source idx in case some workspace was removed during clean-up. If the
         // source workspace itself was removed, don't bother animating this since the removal is
         // instant anyway.
+        // Side-by-side workspaces slide as a whole, so the window just lands in place.
+        if self.workspaces_horizontal() {
+            return;
+        }
         if let Some(source_workspace_idx) = self.idx_of_ws(source_id) {
             old_render_pos.y +=
                 self.workspace_size_with_gap(1.).h * (source_workspace_idx as f64 - new_idx as f64);
@@ -961,9 +965,13 @@ impl<W: LayoutElement> Monitor<W> {
 
         let column = workspace.remove_active_column().unwrap();
 
-        // Animate vertical movement between workspaces.
-        old_render_pos.y +=
-            self.workspace_size_with_gap(1.).h * (source_workspace_idx as f64 - new_idx as f64);
+        // Animate vertical movement between workspaces. Side-by-side workspaces slide as a whole,
+        // so the column just lands in place.
+        let horizontal = self.workspaces_horizontal();
+        if !horizontal {
+            old_render_pos.y +=
+                self.workspace_size_with_gap(1.).h * (source_workspace_idx as f64 - new_idx as f64);
+        }
 
         // If the view is following the column, match the animation.
         let config = if activate {
@@ -981,8 +989,10 @@ impl<W: LayoutElement> Monitor<W> {
             .columns_with_render_positions_mut()
             .find(|(col, _pos)| col.id() == id)
             .unwrap();
-        column.animate_move_from_with_config(old_render_pos - new_render_pos, config);
-        column.set_anim_y_between_workspaces();
+        if !horizontal {
+            column.animate_move_from_with_config(old_render_pos - new_render_pos, config);
+            column.set_anim_y_between_workspaces();
+        }
     }
 
     pub fn switch_workspace_up(&mut self) {
@@ -1385,6 +1395,25 @@ impl<W: LayoutElement> Monitor<W> {
         self.workspace_size(zoom) + Size::from((0., gap))
     }
 
+    /// Whether workspaces are currently laid out side by side.
+    ///
+    /// The overview always stacks workspaces vertically, so this is only true while the overview
+    /// is fully closed.
+    pub fn workspaces_horizontal(&self) -> bool {
+        self.options.layout.horizontal_workspaces && self.overview_progress.is_none()
+    }
+
+    /// Distance between the origins of two neighbouring workspaces along the switch axis.
+    fn workspace_step(&self, zoom: f64) -> f64 {
+        let gap = self.workspace_gap(zoom);
+        let size = self.workspace_size(zoom);
+        if self.workspaces_horizontal() {
+            size.w + gap
+        } else {
+            size.h + gap
+        }
+    }
+
     pub fn overview_zoom(&self) -> f64 {
         let progress = self.overview_progress.as_ref().map(|p| p.value());
         compute_overview_zoom(&self.options, progress)
@@ -1491,21 +1520,26 @@ impl<W: LayoutElement> Monitor<W> {
         let zoom = self.overview_zoom();
 
         let ws_size = self.workspace_size(zoom);
-        let gap = self.workspace_gap(zoom);
-        let ws_height_with_gap = ws_size.h + gap;
+        let step = self.workspace_step(zoom);
+        let horizontal = self.workspaces_horizontal();
 
         let static_offset = (self.view_size.to_point() - ws_size.to_point()).downscale(2.);
         let static_offset = static_offset
             .to_physical_precise_round(scale)
             .to_logical(scale);
 
-        let first_ws_y = -self.workspace_render_idx() * ws_height_with_gap;
-        let first_ws_y = round_logical_in_physical(scale, first_ws_y);
+        let first_ws_pos = -self.workspace_render_idx() * step;
+        let first_ws_pos = round_logical_in_physical(scale, first_ws_pos);
 
         // Return position for one-past-last workspace too.
         (0..=self.workspaces.len()).map(move |idx| {
-            let y = first_ws_y + idx as f64 * ws_height_with_gap;
-            let loc = Point::from((0., y)) + static_offset;
+            let pos = first_ws_pos + idx as f64 * step;
+            let loc = if horizontal {
+                Point::from((pos, 0.))
+            } else {
+                Point::from((0., pos))
+            };
+            let loc = loc + static_offset;
 
             // Even though all components that go into loc are rounded to physical pixels, the
             // floating point addition may lose precision. This can result for example in the
@@ -1562,11 +1596,20 @@ impl<W: LayoutElement> Monitor<W> {
         &self,
         pos_within_output: Point<f64, Logical>,
     ) -> Option<(&Workspace<W>, Rectangle<f64, Logical>)> {
+        let horizontal = self.workspaces_horizontal();
         let (ws, geo) = self.workspaces_with_render_geo().find_map(|(ws, geo)| {
-            // Extend width to entire output.
-            let loc = Point::from((0., geo.loc.y));
-            let size = Size::from((self.view_size.w, geo.size.h));
-            let bounds = Rectangle::new(loc, size);
+            // Extend the cross axis to the entire output.
+            let bounds = if horizontal {
+                Rectangle::new(
+                    Point::from((geo.loc.x, 0.)),
+                    Size::from((geo.size.w, self.view_size.h)),
+                )
+            } else {
+                Rectangle::new(
+                    Point::from((0., geo.loc.y)),
+                    Size::from((self.view_size.w, geo.size.h)),
+                )
+            };
 
             bounds.contains(pos_within_output).then_some((ws, geo))
         })?;
@@ -1703,8 +1746,9 @@ impl<W: LayoutElement> Monitor<W> {
         let _span = tracy_client::span!("Monitor::render_workspaces");
 
         let scale = self.scale.fractional_scale();
-        // Ceil the height in physical pixels.
+        // Ceil the size in physical pixels.
         let height = (self.view_size.h * scale).ceil() as i32;
+        let width = (self.view_size.w * scale).ceil() as i32;
 
         let zoom = self.overview_zoom();
 
@@ -1751,7 +1795,16 @@ impl<W: LayoutElement> Monitor<W> {
             // anchored to the window/column as it moves between workspaces, to prevent overflowing
             // windows from appearing and disappearing.
             let crop_bounds =
-                if cull && (self.workspace_switch.is_some() || self.overview_progress.is_some()) {
+                if cull && self.workspace_switch.is_some() && self.workspaces_horizontal() {
+                    // Side-by-side workspaces: columns scrolled off-screen would otherwise
+                    // bleed into the neighbouring workspace during the switch.
+                    Rectangle::new(
+                        Point::from((0, -i32::MAX / 2)),
+                        Size::from((width, i32::MAX)),
+                    )
+                } else if cull
+                    && (self.workspace_switch.is_some() || self.overview_progress.is_some())
+                {
                     Rectangle::new(
                         Point::from((-i32::MAX / 2, 0)),
                         Size::from((i32::MAX, height)),
@@ -1929,7 +1982,7 @@ impl<W: LayoutElement> Monitor<W> {
         let total_height = if gesture.is_touchpad {
             WORKSPACE_GESTURE_MOVEMENT
         } else {
-            self.workspace_size_with_gap(1.).h
+            self.workspace_step(1.)
         };
 
         let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
@@ -2063,7 +2116,7 @@ impl<W: LayoutElement> Monitor<W> {
         } else if gesture.is_touchpad {
             WORKSPACE_GESTURE_MOVEMENT
         } else {
-            self.workspace_size_with_gap(1.).h
+            self.workspace_step(1.)
         };
 
         let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {

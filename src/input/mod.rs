@@ -80,6 +80,11 @@ use backend_ext::{NiriInputBackend as InputBackend, NiriInputDevice as _};
 
 pub const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(400);
 
+/// Pinch scale at release below which a four-finger pinch fires `TouchpadPinchIn`.
+const PINCH_TRIGGER_IN: f64 = 0.75;
+/// Pinch scale at release above which a four-finger pinch fires `TouchpadPinchOut`.
+const PINCH_TRIGGER_OUT: f64 = 1.33;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabletData {
     pub aspect_ratio: f64,
@@ -4480,8 +4485,11 @@ impl State {
         }
 
         if !self.niri.is_locked() {
-            if event.fingers() == 3 {
+            let mac_style = self.niri.config.borrow().layout.horizontal_workspaces;
+            if event.fingers() == 3 || (mac_style && event.fingers() == 4) {
+                // Decide the axis once the fingers moved far enough (see swipe update).
                 self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
+                self.niri.gesture_swipe_fingers = event.fingers();
 
                 // We handled this event.
                 return;
@@ -4548,8 +4556,25 @@ impl State {
             if cx * cx + cy * cy >= 16. * 16. {
                 self.niri.gesture_swipe_3f_cumulative = None;
 
-                if let Some(output) = self.niri.output_under_cursor() {
-                    if cx.abs() > cy.abs() {
+                let mac_style = self.niri.config.borrow().layout.horizontal_workspaces;
+                let fingers = self.niri.gesture_swipe_fingers;
+                let horizontal = cx.abs() > cy.abs();
+
+                if mac_style && !horizontal {
+                    // macOS: vertical three- or four-finger swipes drive the overview (Mission
+                    // Control): up opens it, down closes it.
+                    self.niri.layout.overview_gesture_begin();
+                    self.niri.queue_redraw_all();
+                } else if mac_style && horizontal && fingers == 3 && !is_overview_open {
+                    // macOS: three-finger horizontal swipe moves between side-by-side
+                    // workspaces.
+                    if let Some(output) = self.niri.output_under_cursor() {
+                        self.niri
+                            .layout
+                            .workspace_switch_gesture_begin(&output, true);
+                    }
+                } else if let Some(output) = self.niri.output_under_cursor() {
+                    if horizontal {
                         let output_ws = if is_overview_open {
                             self.niri.workspace_under_cursor(true)
                         } else {
@@ -4578,11 +4603,19 @@ impl State {
 
         let timestamp = Duration::from_micros(event.time().micros());
 
+        // Side-by-side workspaces follow the fingers horizontally.
+        let workspace_delta =
+            if self.niri.config.borrow().layout.horizontal_workspaces && !is_overview_open {
+                delta_x
+            } else {
+                delta_y
+            };
+
         let mut handled = false;
-        let res = self
-            .niri
-            .layout
-            .workspace_switch_gesture_update(delta_y, timestamp, true);
+        let res =
+            self.niri
+                .layout
+                .workspace_switch_gesture_update(workspace_delta, timestamp, true);
         if let Some(output) = res {
             if let Some(output) = output {
                 self.niri.queue_redraw(&output);
@@ -4678,6 +4711,25 @@ impl State {
 
     fn on_gesture_pinch_begin<I: InputBackend>(&mut self, event: I::GesturePinchBeginEvent) {
         self.niri.cancel_interrupted_release_binds();
+        self.niri.gesture_pinch_scale = None;
+
+        // Four-finger pinches go to TouchpadPinchIn/Out binds when any are configured, the way
+        // macOS reserves them for Launchpad and Show Desktop. Two-finger pinches always reach the
+        // client (zoom).
+        if event.fingers() >= 4 && !self.niri.is_locked() {
+            let mod_key = self.backend.mod_key(&self.niri.config.borrow());
+            let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
+            let has_bind = self
+                .find_pointer_bind(mod_key, Trigger::TouchpadPinchIn, mods)
+                .is_some()
+                || self
+                    .find_pointer_bind(mod_key, Trigger::TouchpadPinchOut, mods)
+                    .is_some();
+            if has_bind {
+                self.niri.gesture_pinch_scale = Some(1.);
+                return;
+            }
+        }
 
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.niri.seat.get_pointer().unwrap();
@@ -4697,6 +4749,11 @@ impl State {
     }
 
     fn on_gesture_pinch_update<I: InputBackend>(&mut self, event: I::GesturePinchUpdateEvent) {
+        if let Some(scale) = &mut self.niri.gesture_pinch_scale {
+            *scale = event.scale();
+            return;
+        }
+
         let pointer = self.niri.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
@@ -4732,6 +4789,27 @@ impl State {
     }
 
     fn on_gesture_pinch_end<I: InputBackend>(&mut self, event: I::GesturePinchEndEvent) {
+        if let Some(scale) = self.niri.gesture_pinch_scale.take() {
+            // Fire once on release so a slow pinch can still be cancelled by spreading back out.
+            let trigger = if event.cancelled() {
+                None
+            } else if scale <= PINCH_TRIGGER_IN {
+                Some(Trigger::TouchpadPinchIn)
+            } else if scale >= PINCH_TRIGGER_OUT {
+                Some(Trigger::TouchpadPinchOut)
+            } else {
+                None
+            };
+            if let Some(trigger) = trigger {
+                let mod_key = self.backend.mod_key(&self.niri.config.borrow());
+                let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
+                if let Some(bind) = self.find_pointer_bind(mod_key, trigger, mods) {
+                    self.handle_bind(bind, true, event.time());
+                }
+            }
+            return;
+        }
+
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.niri.seat.get_pointer().unwrap();
 
