@@ -435,6 +435,11 @@ pub struct Niri {
     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
+    /// Finger count of the swipe tracked in `gesture_swipe_3f_cumulative`.
+    pub gesture_swipe_fingers: u32,
+    /// Scale of an in-progress four-finger pinch that the compositor took over for
+    /// `TouchpadPinchIn`/`TouchpadPinchOut` binds.
+    pub gesture_pinch_scale: Option<f64>,
     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
     pub vertical_wheel_tracker: ScrollTracker,
     pub horizontal_wheel_tracker: ScrollTracker,
@@ -3023,6 +3028,8 @@ impl Niri {
             pointer_constraint_position_hint: None,
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
+            gesture_swipe_fingers: 0,
+            gesture_pinch_scale: None,
             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
             vertical_wheel_tracker: ScrollTracker::new(120),
             horizontal_wheel_tracker: ScrollTracker::new(120),

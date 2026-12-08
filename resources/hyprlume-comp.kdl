@@ -37,11 +37,17 @@ input {
         repeat-rate 35
     }
 
+    // Trackpad tuned to feel like macOS: two-finger click is right click
+    // (three-finger is middle), tap and tap-drag work, scrolling follows the
+    // content, and the pointer keeps libinput's adaptive acceleration.
     touchpad {
         tap
+        drag true
         dwt
         natural-scroll
-        accel-speed 0.2
+        click-method "clickfinger"
+        accel-profile "adaptive"
+        accel-speed 0.25
     }
 
     mouse {
@@ -69,6 +75,14 @@ blur {
 // ---------------------------------------------------------------------------
 
 layout {
+    // Workspaces sit side by side like macOS Spaces. With this on, touchpad
+    // gestures follow macOS too:
+    //   3 fingers left/right   switch workspace
+    //   3 fingers up/down      open/close the overview (Mission Control)
+    //   4 fingers left/right   scroll between columns
+    //   4-finger pinch in      launcher (see TouchpadPinchIn below)
+    horizontal-workspaces
+
     gaps 12
     center-focused-column "never"
 
@@ -159,6 +173,8 @@ binds {
     // Shell surfaces.
     Mod+Space { spawn "hyprlume-shell" "--toggle" "launcher"; }
     Mod+D     { spawn "hyprlume-shell" "--toggle" "launcher"; }
+    // Four-finger pinch in, like Launchpad.
+    TouchpadPinchIn { spawn "hyprlume-shell" "--toggle" "launcher"; }
     // Mod+Tab / Alt+Tab: niri's built-in recent-windows switcher (default binds).
     Mod+W     { toggle-overview; }
     Mod+S     { spawn "hyprlume-shell" "--toggle" "dashboard"; }
@@ -236,6 +252,9 @@ binds {
 
     // Overview and scrolling between things.
     Mod+O                   { toggle-overview; }
+    // Ctrl+Left/Right switch workspaces, like macOS Spaces.
+    Ctrl+Mod+Left  { focus-workspace-up; }
+    Ctrl+Mod+Right { focus-workspace-down; }
     Mod+WheelScrollDown     cooldown-ms=150 { focus-workspace-down; }
     Mod+WheelScrollUp       cooldown-ms=150 { focus-workspace-up; }
     Mod+Ctrl+WheelScrollDown cooldown-ms=150 { move-column-to-workspace-down; }
